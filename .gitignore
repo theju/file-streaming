@@ -1,0 +1,5 @@
+.aider*
+.env
+*.pyc
+__pycache__/
+server/__pycache__/

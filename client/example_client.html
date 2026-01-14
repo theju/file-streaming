@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WebSocket File Relay - Example Client</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <h1>WebSocket File Relay - Example Client</h1>
+
+    <p>This is an example client page. Your requirement says the server has no UI; serve this file separately.</p>
+
+    <div>
+      <label>Server base URL: <input id="serverBaseUrl" value="http://localhost:8000" size="40" /></label>
+    </div>
+
+    <div>
+      <label>Token TTL seconds: <input id="ttlSeconds" value="600" type="number" min="1" max="3600" /></label>
+    </div>
+
+    <div>
+      <input id="fileInput" type="file" />
+    </div>
+
+    <div>
+      <button id="createTokenButton">Create token</button>
+      <button id="connectButton" disabled>Connect WebSocket</button>
+    </div>
+
+    <pre id="output"></pre>
+
+    <script>
+      function logLine(message) {
+        const outputElement = document.getElementById("output");
+        outputElement.textContent += message + "\n";
+      }
+
+      let currentToken = null;
+      let currentWebSocket = null;
+      let selectedFile = null;
+      let websocketUrl = null;
+
+      document.getElementById("fileInput").addEventListener("change", (event) => {
+        const fileList = event.target.files;
+        if (!fileList || fileList.length === 0) {
+          selectedFile = null;
+          return;
+        }
+        selectedFile = fileList[0];
+        logLine("Selected file: " + selectedFile.name + " (" + selectedFile.size + " bytes)");
+      });
+
+      document.getElementById("createTokenButton").addEventListener("click", async () => {
+        const serverBaseUrl = document.getElementById("serverBaseUrl").value.trim();
+        const ttlSeconds = Number(document.getElementById("ttlSeconds").value);
+
+        if (!serverBaseUrl) {
+          logLine("Missing server base URL");
+          return;
+        }
+
+        const response = await fetch(serverBaseUrl + "/tokens", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ttl_seconds: ttlSeconds }),
+        });
+
+        if (!response.ok) {
+          logLine("Token creation failed: " + response.status);
+          return;
+        }
+
+        const payload = await response.json();
+        currentToken = payload.token;
+        logLine("Token: " + payload.token);
+        logLine("Download URL: " + payload.download_url);
+        logLine("WebSocket URL: " + payload.websocket_url);
+        websocketUrl = payload.websocket_url;
+
+        document.getElementById("connectButton").disabled = false;
+      });
+
+      document.getElementById("connectButton").addEventListener("click", async () => {
+        const serverBaseUrl = document.getElementById("serverBaseUrl").value.trim();
+
+        if (!currentToken) {
+          logLine("Create a token first");
+          return;
+        }
+        if (!selectedFile) {
+          logLine("Select a file first");
+          return;
+        }
+
+        logLine("Connecting to " + websocketUrl);
+
+        currentWebSocket = new WebSocket(websocketUrl);
+        currentWebSocket.binaryType = "arraybuffer";
+
+        currentWebSocket.onopen = () => {
+          logLine("WebSocket connected");
+
+          const helloMessage = {
+            type: "hello",
+            filename: selectedFile.name,
+            size: selectedFile.size,
+            mime: selectedFile.type || "application/octet-stream",
+          };
+          currentWebSocket.send(JSON.stringify(helloMessage));
+        };
+
+        currentWebSocket.onmessage = async (event) => {
+          if (typeof event.data === "string") {
+            const parsed = JSON.parse(event.data);
+
+            if (parsed.type === "start") {
+              const requestId = parsed.request_id;
+              logLine("Start requested: " + requestId);
+
+              const metaMessage = {
+                type: "meta",
+                request_id: requestId,
+                filename: selectedFile.name,
+                size: selectedFile.size,
+                mime: selectedFile.type || "application/octet-stream",
+              };
+              currentWebSocket.send(JSON.stringify(metaMessage));
+
+              const chunkSizeBytes = 256 * 1024;
+              let offsetBytes = 0;
+
+              while (offsetBytes < selectedFile.size) {
+                const nextOffsetBytes = Math.min(offsetBytes + chunkSizeBytes, selectedFile.size);
+                const blobSlice = selectedFile.slice(offsetBytes, nextOffsetBytes);
+                const arrayBuffer = await blobSlice.arrayBuffer();
+                currentWebSocket.send(arrayBuffer);
+                offsetBytes = nextOffsetBytes;
+              }
+
+              const endMessage = { type: "end", request_id: requestId };
+              currentWebSocket.send(JSON.stringify(endMessage));
+              logLine("Finished sending");
+              return;
+            }
+
+            if (parsed.type === "reject") {
+              logLine("Rejected: " + parsed.reason);
+              return;
+            }
+
+            if (parsed.type === "cancel") {
+              logLine("Cancelled: " + parsed.reason);
+              return;
+            }
+
+            logLine("Server message: " + event.data);
+            return;
+          }
+
+          logLine("Received non-text message from server");
+        };
+
+        currentWebSocket.onclose = (event) => {
+          logLine("WebSocket closed: code=" + event.code);
+        };
+
+        currentWebSocket.onerror = () => {
+          logLine("WebSocket error");
+        };
+      });
+    </script>
+  </body>
+</html>
