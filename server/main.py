@@ -1,5 +1,6 @@
 import asyncio
 import json
+import mimetypes
 import secrets
 import time
 import uuid
@@ -32,6 +33,7 @@ class TokenState:
 
 class CreateTokenRequest(BaseModel):
     ttl_seconds: int = Field(default=DEFAULT_TOKEN_TTL_SECONDS, ge=1, le=MAX_TOKEN_TTL_SECONDS)
+    mime: Optional[str] = None
 
 
 class CreateTokenResponse(BaseModel):
@@ -87,6 +89,31 @@ def now_epoch_seconds() -> float:
 
 def is_expired(token_state: TokenState) -> bool:
     return now_epoch_seconds() >= token_state.expires_at_epoch_seconds
+
+
+def extension_for_mime(mime: Optional[str]) -> str:
+    if not mime:
+        return "bin"
+
+    clean_mime = mime.split(";", 1)[0].strip().lower()
+    if not clean_mime:
+        return "bin"
+
+    if clean_mime == "application/octet-stream":
+        return "bin"
+
+    extension = mimetypes.guess_extension(clean_mime)
+    if not extension:
+        return "bin"
+
+    return extension.lstrip(".")
+
+
+def base_url_with_forwarded_proto(request: Request) -> str:
+    base_url = str(request.base_url)
+    if request.headers.get("x-forwarded-proto"):
+        return base_url.replace("http", request.headers["x-forwarded-proto"], 1)
+    return base_url
 
 
 async def cleanup_expired_tokens_forever() -> None:
@@ -145,10 +172,10 @@ async def create_token(request: Request, create_request: CreateTokenRequest) -> 
     async with token_to_state_lock:
         token_to_state[token] = token_state
 
-    download_url = f"{request.base_url}download/{token}"
-    if request.headers.get("x-forwarded-proto"):
-        download_url = download_url.replace("http", request.headers["x-forwarded-proto"], 1)
-    websocket_url = download_url.replace("http", "ws", 1).replace("download/", "ws/")
+    base_url = base_url_with_forwarded_proto(request)
+    download_extension = extension_for_mime(create_request.mime)
+    download_url = f"{base_url}download/{token}.{download_extension}"
+    websocket_url = f"{base_url}ws/{token}".replace("http", "ws", 1)
 
     return CreateTokenResponse(
         token=token,
@@ -325,8 +352,8 @@ async def stream_from_websocket_to_http(
     return
 
 
-@app.get("/download/{token}")
-async def download(token: str) -> StreamingResponse:
+@app.get("/download/{token}.{file_extension}")
+async def download(token: str, file_extension: str) -> StreamingResponse:
     token_state = await get_token_state_or_404(token)
 
     async with token_state.websocket_lock:

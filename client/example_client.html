@@ -58,11 +58,18 @@
           logLine("Missing server base URL");
           return;
         }
+        if (!selectedFile) {
+          logLine("Select a file first");
+          return;
+        }
 
         const response = await fetch(serverBaseUrl + "/tokens", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ttl_seconds: ttlSeconds }),
+          body: JSON.stringify({
+            ttl_seconds: ttlSeconds,
+            mime: selectedFile.type || "application/octet-stream",
+          }),
         });
 
         if (!response.ok) {

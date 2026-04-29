@@ -28,22 +28,23 @@ Example:
 ```bash
 curl -X POST http://localhost:8000/tokens \
 -H "Content-Type: application/json" \
--d '{"ttl_seconds": 600}'
+-d '{"ttl_seconds": 600, "mime": "image/png"}'
 ```
 
 Notes:
 
 - TTL is clamped by the server to a maximum (`MAX_TOKEN_TTL_SECONDS` in `server/main.py`).
+- `mime` is optional. The response `download_url` uses it to include a file extension, for example `/download/<token>.png`. If omitted, the server uses `.bin`.
 - Tokens are cleaned up periodically by a background task.
 
-### `GET /download/{token}`
+### `GET /download/{token}.{extension}`
 
 Streams the file bytes for a given token as an HTTP response. This endpoint does not read from disk; it streams bytes that arrive over the WebSocket connection.
 
 Example:
 
 ```bash
-curl -L http://localhost:8000/download/<token> --output received.bin
+curl -L http://localhost:8000/download/<token>.png --output received.png
 ```
 
 Behavior:
@@ -77,7 +78,7 @@ This section describes the message protocol used on `WS /ws/{token}`.
 
 1. Browser connects to `WS /ws/<token>`.
 2. Browser sends a **`hello`** JSON message (exactly once, immediately after connect).
-3. When an HTTP client calls `GET /download/<token>`, the server sends a **`start`** JSON message with a `request_id`.
+3. When an HTTP client calls `GET /download/<token>.<extension>`, the server sends a **`start`** JSON message with a `request_id`.
 4. Browser responds with:
    1. **`meta`** JSON message (must include the same `request_id`)
    2. One or more **binary frames** containing the file bytes
@@ -263,7 +264,7 @@ Typical usage:
 1. Open the HTML file in a browser (or serve it via a static server).
 2. Create a token (the example may do this for you, depending on how it’s wired).
 3. Select a file and connect to the WebSocket.
-4. From another terminal/service, download via `GET /download/<token>`.
+4. From another terminal/service, download via `GET /download/<token>.<extension>`.
 
 ## Limits and configuration
 
